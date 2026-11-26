@@ -51,12 +51,36 @@ describe('ConfigService', () => {
       config.colorRange = 4;
       config.colorFeature = 'kind';
       config.featureTypes = { kind: 'categorical' };
-      config.featureCategoryCounts = { kind: 3 };
+      config.featureCategories = { kind: ['a', 'b', 'c'] };
       const colors = getCategoricalColors(getColorScaleById(4));
 
       const actual = [0, 0.5, 1].map(value => config.getRgbaColor({ '1': { kind: value } }));
 
       expect(actual).toEqual(colors.slice(0, 3).map(hexToRgb));
+    });
+
+    // Cylinders 3, 4, 5, 6, 8 normalise to 0, 0.2, 0.4, 0.6, 1: decoded from those,
+    // 5 and 6 cylinders would share a colour. The original value tells them apart.
+    it('colors an item by the category of its original value', () => {
+      config.colorRange = 6;
+      config.colorFeature = 'cyl';
+      config.featureTypes = { cyl: 'categorical' };
+      config.featureCategories = { cyl: ['3', '4', '5', '6', '8'] };
+      const colors = getCategoricalColors(getColorScaleById(6));
+
+      const five = config.getRgbaColor({ '1': { cyl: 0.4 } }, { cyl: '5' });
+      const six = config.getRgbaColor({ '1': { cyl: 0.6 } }, { cyl: '6' });
+
+      expect(five).toBe(hexToRgb(colors[2]));
+      expect(six).toBe(hexToRgb(colors[3]));
+    });
+
+    it('derives the category counts and lookups from the categories', () => {
+      config.featureCategories = { kind: ['a', 'b', 'c'], none: [] };
+
+      expect(config.featureCategoryCounts).toEqual({ kind: 3 });
+      expect(config.featureCategoryLookups['kind'].get('c')).toBe(2);
+      expect(config.featureCategoryLookups['none']).toBeUndefined();
     });
   });
 });
