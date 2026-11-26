@@ -76,6 +76,7 @@ GlyphSpace has no version numbers yet, so releases are named by the date they re
 - A dataset processed again under the same name no longer offers projections it lost ([#105](https://github.com/visualengineers/glyphspace/pull/105)).
 - The CSV export quotes its header, so a column label with a comma no longer shifts the columns ([#105](https://github.com/visualengineers/glyphspace/pull/105)).
 - A dataset that can't be saved in the browser, for example because storage is full, shows a warning instead of failing silently. A tab running an older version no longer makes saved datasets hang ([#105](https://github.com/visualengineers/glyphspace/pull/105)).
+- Categorical histograms show one bar per category, counted from the items, so selecting a category keeps only its items: in the bundled `nutrients` data, the "Baby Foods" bar no longer brings in "Baked Products" ([#105](https://github.com/visualengineers/glyphspace/pull/105)).
 
 ### Security
 

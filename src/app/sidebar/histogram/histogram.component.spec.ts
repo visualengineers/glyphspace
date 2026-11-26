@@ -9,11 +9,13 @@ import { CategoryFilter } from '../../shared/filter/category-filter';
 import { IdFilter } from '../../shared/filter/id-filter';
 import { FilterMode } from '../../shared/enum/filter-mode';
 import { StackedBin } from '../../shared/types/histogram.types';
+import { featureColor } from '../../shared/helpers/color-helper';
+import { getColorScaleById } from '../../shared/interfaces/color-scale';
 
 /** 20 numeric bins, as the sidebar gets them from the dataset meta. */
 const HISTOGRAM = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [String(i), (i % 7) + 1]));
 
-/** 25 food groups as in the bundled nutrients dataset, whose CLI histogram has 20 bins. */
+/** 25 food groups as in the bundled nutrients dataset, for which the CLI stores 20 histogram bins. */
 const FOOD_GROUPS = [
   'Baby Foods',
   'Baked Products',
@@ -141,48 +143,99 @@ describe('HistogramComponent', () => {
     });
   });
 
-  describe('categorical, with categories sharing the fixed bins', () => {
+  describe('categorical', () => {
+    /** The CLI stores 20 histogram bins for nutrients "group", although it has 25 categories. */
+    const STORED_BINS = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [String(i), 1]));
+    /** An item of category code c of 25: its normalised value is c / 24. */
+    const food = (id: string, code: number) => glyph(id, code / 24);
+    const binOfBar = (bar: SVGRectElement) => d3.select<SVGRectElement, StackedBin>(bar).datum().bin;
+
     beforeEach(() => {
-      const allBins = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [String(i), 1]));
-      fixture.componentRef.setInput('histogramData', allBins);
+      fixture.componentRef.setInput('histogramData', STORED_BINS);
       fixture.componentRef.setInput('type', 'categorical');
       fixture.componentRef.setInput('categories', FOOD_GROUPS);
-      // Category code c of 25 is the normalised value c / 24.
-      const items = [5, 6, 7].map(code => glyph(FOOD_GROUPS[code], code / 24));
+      const items = [food('baby-1', 0), food('baby-2', 0), food('baked', 1), food('dairy', 6), food('ethnic', 7)];
       filters.setActiveGlyphData(new Map(items.map(item => [item.id, item])));
       fixture.detectChanges();
     });
 
-    // Regression: bar n was labelled with the n-th category ("Baked Products" on
-    // the bar of "Beef Products").
-    it('names the categories of each bar in its tooltip', () => {
-      barOf(5).dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+    // Regression (review of #105): the bars followed the 20 stored bins, so the
+    // first bar held Baby Foods and Baked Products, and selecting "Baby Foods"
+    // brought in the Baked Products items in another colour.
+    it('draws one bar per category, counted from the items', () => {
+      expect(bars().map(binOfBar)).toEqual([0, 1, 6, 7]);
+      expect(d3.select<SVGRectElement, StackedBin>(barOf(0)).datum().value).toBe(2);
 
-      expect(host.querySelector('.hist-tooltip')?.textContent).toBe('Dairy and Egg Products, Ethnic Foods');
+      barOf(0).dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+      expect(host.querySelector('.hist-tooltip')?.textContent).toBe('Baby Foods');
     });
 
-    // Regression: a click also selected the category on the bar's upper edge,
-    // which belongs to the next bar.
-    it('selects exactly the items of the clicked bar', () => {
-      barOf(4).dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    it('keeps exactly the items of the clicked category', () => {
+      barOf(0).dispatchEvent(new MouseEvent('click', { bubbles: true }));
 
       const filter = filters.getFilters().find(f => f instanceof CategoryFilter) as CategoryFilter;
-      expect([...filter.selectedBins]).toEqual([4]);
-      expect(filters.filteredItems).toBe(1);
-      expect(filters.getGlyphDataSync()?.get('Cereal Grains and Pasta')?.passive).toBe(false);
-      expect(filters.getGlyphDataSync()?.get('Dairy and Egg Products')?.passive).toBe(true);
+      expect([...filter.selectedCodes]).toEqual([0]);
+      expect(filters.filteredItems).toBe(2);
+      expect(filters.getGlyphDataSync()?.get('baby-2')?.passive).toBe(false);
+      expect(filters.getGlyphDataSync()?.get('baked')?.passive).toBe(true);
     });
 
-    // Regression: the overlay mapped items through the order of the non-empty
-    // bins and put them on the wrong bars.
-    it('marks the selected items on the bars that count them', () => {
-      const selection = new IdFilter(['Dairy and Egg Products', 'Ethnic Foods']);
+    it('colours each bar like the glyphs of its category', () => {
+      config.featureTypes = { '1': 'categorical' };
+      config.featureCategoryCounts = { '1': 25 };
+      config.colorRange = 6; // Glasbey, a categorical palette
+      config.colorFeature = '1';
+      config.updateConfiguration();
+
+      const scale = getColorScaleById(6);
+      expect(barOf(0).getAttribute('fill')).toBe(featureColor(scale, 0, '1', config));
+      expect(barOf(1).getAttribute('fill')).toBe(featureColor(scale, 1 / 24, '1', config));
+      expect(barOf(0).getAttribute('fill')).not.toBe(barOf(1).getAttribute('fill'));
+    });
+
+    it('marks the selected items on the bars of their categories', () => {
+      const selection = new IdFilter(['dairy', 'ethnic']);
       selection.filterMode = FilterMode.Or;
       filters.ensureFilter(selection);
       filters.refreshFilters();
 
       const overlays = Array.from(host.querySelectorAll<SVGRectElement>('rect.selection-overlay'));
-      expect(overlays.map(o => d3.select<SVGRectElement, StackedBin>(o).datum().bin)).toEqual([5]);
+      expect(overlays.map(binOfBar)).toEqual([6, 7]);
+    });
+
+    // The CLI zeroes normalised values below 1e-3, and numeric categories can be
+    // unevenly spaced: the original value tells the category, not the normalised one.
+    it('counts an item for the category of its original value', () => {
+      const baked = food('baked-zeroed', 0);
+      baked.values = { '1': 'Baked Products' };
+      filters.setActiveGlyphData(new Map([baked].map(item => [item.id, item])));
+
+      expect(bars().map(binOfBar)).toEqual([1]);
+    });
+
+    it('recounts the bars when the items change', () => {
+      filters.setActiveGlyphData(new Map([food('beef', 2)].map(item => [item.id, item])));
+
+      expect(bars().map(binOfBar)).toEqual([2]);
+    });
+
+    // Too many categories for a bar each (nutrients "name" has 7,637): bars of
+    // consecutive categories, and a click keeps exactly the categories of its bar.
+    it('puts consecutive categories on one bar above the maximum and filters exactly them', () => {
+      const many = Array.from({ length: 100 }, (_, i) => `Food ${String(i).padStart(2, '0')}`);
+      fixture.componentRef.setInput('categories', many);
+      // 100 categories, 3 per bar: bar 0 holds codes 0–2; code c is c / 99.
+      const items = [0, 2, 3].map(code => glyph(`f${code}`, code / 99));
+      filters.setActiveGlyphData(new Map(items.map(item => [item.id, item])));
+      fixture.detectChanges();
+
+      expect(bars().map(binOfBar)).toEqual([0, 1]);
+      barOf(0).dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+      expect(host.querySelector('.hist-tooltip')?.textContent).toBe('Food 00, Food 01, Food 02');
+
+      barOf(0).dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      expect(filters.filteredItems).toBe(2);
+      expect(filters.getGlyphDataSync()?.get('f3')?.passive).toBe(true);
     });
   });
 

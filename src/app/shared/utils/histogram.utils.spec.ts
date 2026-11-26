@@ -1,4 +1,14 @@
-import { binCategoryLabel, binOfValue, categoryCodesByBin, categoryLabelsByBin } from './histogram.utils';
+import {
+  MAX_CATEGORY_BARS,
+  binCategoryLabel,
+  binOfValue,
+  categoriesPerBar,
+  categoryBarOf,
+  categoryBars,
+  categoryCodeOf,
+  categoryLookup,
+  countCategoryCodes,
+} from './histogram.utils';
 
 /** The first eight of the 25 food groups of the bundled nutrients dataset, in code order. */
 const FOOD_GROUPS = [
@@ -33,57 +43,89 @@ describe('binOfValue', () => {
   });
 });
 
-describe('categoryCodesByBin', () => {
-  it('gives each category its own bin when there is one bin per category (wizard)', () => {
-    const byBin = categoryCodesByBin(5, 5);
+describe('categoryCodeOf', () => {
+  const lookup = categoryLookup(FOOD_GROUPS);
 
-    expect([...byBin.entries()]).toEqual([
-      [0, [0]],
-      [1, [1]],
-      [2, [2]],
-      [3, [3]],
-      [4, [4]],
-    ]);
+  it('takes the place of the original value in the categories', () => {
+    expect(categoryCodeOf('Baked Products', 1 / 24, lookup)).toBe(1);
   });
 
-  it('lets categories share the CLI’s fixed bins', () => {
-    const byBin = categoryCodesByBin(20, 25);
+  // The CLI zeroes normalised values below 1e-3: with 7,637 categories, codes 1–7
+  // arrive as 0 and would all be read as the first category.
+  it('trusts the original value over a zeroed normalised value', () => {
+    const names = Array.from({ length: 7637 }, (_, i) => `Food ${i}`);
 
-    expect(byBin.get(0)).toEqual([0, 1]);
-    expect(byBin.get(1)).toEqual([2]);
-    expect(byBin.get(4)).toEqual([5]);
-    expect(byBin.get(5)).toEqual([6, 7]);
-    expect(byBin.get(19)).toEqual([23, 24]);
+    expect(categoryCodeOf('Food 5', 0, categoryLookup(names))).toBe(5);
+  });
+
+  // A numeric category column with uneven gaps: 1, 2 and 10 normalise to 0, 0.111 and 1,
+  // which decode as codes 0, 0 and 2.
+  it('trusts the original value over unevenly spaced numeric categories', () => {
+    expect(categoryCodeOf('2', 1 / 9, categoryLookup(['1', '2', '10']))).toBe(1);
+  });
+
+  it('falls back to the normalised value without a known original value', () => {
+    expect(categoryCodeOf(undefined, 6 / 24, lookup)).toBe(6);
+    expect(categoryCodeOf('unknown', 1, lookup)).toBe(24);
+    expect(categoryCodeOf(undefined, undefined, lookup)).toBeUndefined();
+    expect(categoryCodeOf(undefined, NaN, lookup)).toBeUndefined();
   });
 });
 
-describe('categoryLabelsByBin', () => {
-  // Regression: booleans always carry two categories now ([False, True]); an
-  // all-True column has histogram {0: 0, 1: 1}, and the old "i-th non-empty
-  // bin gets categories[i]" rule labelled its only bar "False".
-  it('maps bin n to category n when there is one bin per category', () => {
-    const labels = categoryLabelsByBin({ '0': 0, '1': 1 }, ['False', 'True']);
+describe('countCategoryCodes', () => {
+  it('counts the items of each code and ignores missing or unknown codes', () => {
+    const counts = countCategoryCodes([0, 0, 1, 6, 24, undefined, 25, -1], 25);
 
-    expect(labels.get(1)).toBe('True');
-    expect(labels.get(0)).toBe('False');
+    expect(counts.slice(0, 7)).toEqual([2, 1, 0, 0, 0, 0, 1]);
+    expect(counts[24]).toBe(1);
+    expect(counts.reduce((sum, n) => sum + n, 0)).toBe(5);
+  });
+});
+
+describe('categoryBars', () => {
+  // Regression (review of #105): nutrients "group" has 25 categories, but the CLI
+  // stores 20 histogram bins; the bars followed those bins, so the first bar held
+  // Baby Foods and Baked Products, and selecting it brought in Baked Products.
+  it('gives every category its own bar', () => {
+    const bars = categoryBars(
+      FOOD_GROUPS.map((_, code) => code + 1),
+      FOOD_GROUPS
+    );
+
+    expect(bars.length).toBe(25);
+    expect(bars[0]).toEqual({ bin: 0, first: 0, last: 0, value: 1, label: 'Baby Foods' });
+    expect(bars[1]).toEqual({ bin: 1, first: 1, last: 1, value: 2, label: 'Baked Products' });
+    expect(bars[6].label).toBe('Dairy and Egg Products');
   });
 
-  // Regression: the nutrients "group" feature has 25 categories in 20 bins. The
-  // old rule labelled the i-th non-empty bin with categories[i], so the bar of
-  // "Beef Products" said "Baked Products".
-  it('names the categories counted in each of the CLI’s fixed bins', () => {
-    const histogram = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [String(i), 1]));
+  // nutrients "name" has 7,637 categories: one bar each would be far too narrow.
+  it('puts consecutive categories on one bar above the maximum, each category on exactly one', () => {
+    const categories = Array.from({ length: 7637 }, (_, i) => `Food ${String(i).padStart(4, '0')}`);
 
-    const labels = categoryLabelsByBin(histogram, FOOD_GROUPS);
+    const bars = categoryBars(new Array(7637).fill(1), categories);
 
-    expect(labels.get(0)).toBe('Baby Foods, Baked Products');
-    expect(labels.get(1)).toBe('Beef Products');
-    expect(labels.get(4)).toBe('Cereal Grains and Pasta');
-    expect(labels.get(5)).toBe('Dairy and Egg Products, Ethnic Foods');
+    expect(bars.length).toBeLessThanOrEqual(MAX_CATEGORY_BARS);
+    expect(bars[0]).toEqual({
+      bin: 0,
+      first: 0,
+      last: 190,
+      value: 191,
+      label: 'Food 0000 … Food 0190 (191 categories)',
+    });
+    expect(bars.at(-1)?.last).toBe(7636);
+    bars.slice(1).forEach((bar, i) => expect(bar.first).toBe(bars[i].last + 1));
+    expect(bars.reduce((sum, bar) => sum + bar.value, 0)).toBe(7637);
   });
+});
 
-  it('returns an empty map without categories', () => {
-    expect(categoryLabelsByBin({ '0': 1 }, undefined).size).toBe(0);
+describe('categoryBarOf', () => {
+  it('finds the bar that holds a category', () => {
+    expect(categoryBarOf(0, 25)).toBe(0);
+    expect(categoryBarOf(24, 25)).toBe(24);
+    expect(categoriesPerBar(MAX_CATEGORY_BARS)).toBe(1);
+    expect(categoriesPerBar(7637)).toBe(191);
+    expect(categoryBarOf(190, 7637)).toBe(0);
+    expect(categoryBarOf(191, 7637)).toBe(1);
   });
 });
 
