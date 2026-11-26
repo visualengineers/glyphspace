@@ -38,6 +38,7 @@ GlyphSpace has no version numbers yet, so releases are named by the date they re
 - The Python runtime of the import wizard (about 40 MB) is loaded only when the wizard opens or an imported dataset's images are shown, no longer on every visit ([#107](https://github.com/visualengineers/glyphspace/pull/107)).
 - A Python worker that crashes or exceeds its time limit is replaced and gets the uploaded files back ([#107](https://github.com/visualengineers/glyphspace/pull/107)).
 - A column of the uploaded file without settings is reported as an error instead of being processed as a feature ([#107](https://github.com/visualengineers/glyphspace/pull/107)).
+- The command-line tool and the bundled datasets store one histogram bin per category for categorical features, like datasets from the wizard; before, the tool wrote 20 bins, so in `nutrients` several food groups shared a bin ([#106](https://github.com/visualengineers/glyphspace/pull/106)).
 
 ### Removed
 

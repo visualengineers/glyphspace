@@ -104,11 +104,20 @@ def test_a_column_without_any_value_becomes_0_without_warnings(recwarn):
 
 
 def test_a_constant_column_is_counted_in_the_first_histogram_bin():
-    result = import_frame(with_id({'c': [5.0, 5.0, 5.0], 'x': [1.0, 2.0, 3.0]}))
+    # A constant column has one value, so the CLI treats it as categorical: one bin, bin 0.
+    # x has more distinct values than ENUMERATE_THRESHOLD, so it is numeric with 20 bins.
+    result = import_frame(with_id({'c': [5.0] * 25, 'x': [float(i) for i in range(25)]}))
 
     histogram = result['meta']['features']['1']['histogram']
     assert [key for key, density in histogram.items() if density > 0] == ['0']
-    assert result['meta']['features']['2']['histogram']['19'] > 0  # x = 1.0 at the top of its range
+    assert result['meta']['features']['2']['histogram']['19'] > 0  # x at the top of its range
+
+
+def test_the_numeric_bins_put_a_constant_range_in_the_first_bin():
+    # np.histogram would centre the empty range on the value and count it in bin 10.
+    histogram = dc._column_meta(pd.Series([0.0, 0.0, 0.0]), 20)['histogram']
+
+    assert [key for key, density in histogram.items() if density > 0] == ['0']
 
 
 def test_values_without_missing_ones_are_min_max_normalized_as_before():
@@ -211,6 +220,60 @@ def test_a_missing_original_value_is_empty_in_the_tooltip_values():
         {'1': '', '2': '', '3': '', '4': '', '5': ''},
         {'1': '5.0', '2': '2024-03-01', '3': '0', '4': '0', '5': '1'},
     ]
+
+
+# --- Histograms of categorical features --------------------------------------------
+
+
+def test_a_label_encoded_feature_gets_one_histogram_bin_per_category():
+    # Missing text is a category of its own ("missing"), so it has a bin too.
+    frame = with_id({'tag': ['b', None, 'a', 'c', 'a']})
+
+    meta = import_frame(frame, threshold=1)['meta']['features']['1']
+
+    assert meta['categories'] == ['missing', 'a', 'b', 'c']
+    assert meta['histogram'] == pytest.approx({'0': 0.2, '1': 0.4, '2': 0.2, '3': 0.2})
+
+
+def test_a_numeric_categorical_feature_gets_one_bin_per_value_without_the_missing_ones():
+    # Like the wizard's pipeline: shares of the items with a value, one bin per category.
+    frame = with_id({'quality': [3, 5, 5, None, 8]})
+
+    meta = import_frame(frame)['meta']['features']['1']
+
+    assert meta['categories'] == ['3.0', '5.0', '8.0']
+    assert meta['histogram'] == pytest.approx({'0': 0.25, '1': 0.5, '2': 0.25})
+
+
+def test_the_category_histogram_matches_the_wizards():
+    assert dc.category_histogram(np.array([0, 2, 2, 1]), 4) == {'0': 0.25, '1': 0.25, '2': 0.5, '3': 0.0}
+    assert dc.category_histogram(np.array([], dtype=int), 2) == {'0': 0.0, '1': 0.0}
+
+
+BUNDLED_DATA = TOOLS.parent / 'src' / 'assets' / 'data'
+
+
+def bundled_category_code(value: str, categories: list[str]) -> int | None:
+    """Code of an item's original value; a missing number has none, missing text its own category."""
+    if value != dc.MISSING_VALUE_TEXT:
+        return categories.index(value)
+    if all(re.fullmatch(r'-?[\d.]+(e[-+]?\d+)?', category) for category in categories):
+        return None
+    return categories.index('missing' if 'missing' in categories else dc.MISSING_TEXT_CATEGORY)
+
+
+@pytest.mark.parametrize('meta_path', sorted(BUNDLED_DATA.glob('*.meta.json')), ids=lambda p: p.name)
+def test_the_bundled_datasets_have_one_histogram_bin_per_category(meta_path):
+    meta = json.loads(meta_path.read_text(encoding='utf-8'))['features']
+    items = json.loads(meta_path.with_name(meta_path.name.replace('.meta.', '.feature.')).read_text(encoding='utf-8'))
+
+    for key, entry in meta.items():
+        categories = entry['categories']
+        if not categories:
+            continue
+        codes = [bundled_category_code(item['values'][key], categories) for item in items]
+        codes = np.array([code for code in codes if code is not None], dtype=int)
+        assert entry['histogram'] == pytest.approx(dc.category_histogram(codes, len(categories))), key
 
 
 # --- The CLI --------------------------------------------------------------------
