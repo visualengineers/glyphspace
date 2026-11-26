@@ -15,38 +15,6 @@ export interface StackedBinConfig {
 }
 
 /**
- * Determine the effective rendering type based on declared type and data characteristics.
- * If categorical type has too many bins, fall back to numeric histogram.
- *
- * @param declaredType - The declared data type ('categorical', 'numeric', etc.)
- * @param nonZeroBinCount - Number of bins with non-zero values
- * @param maxCategoricalBins - Maximum bins before falling back to numeric (default: 40)
- * @returns 'categorical' or 'numeric'
- */
-export function getEffectiveHistogramType(
-  declaredType: string | undefined,
-  nonZeroBinCount: number,
-  maxCategoricalBins = 40
-): 'categorical' | 'numeric' {
-  // If declared as categorical/text but has too many non-zero bins, render as numeric histogram
-  if ((declaredType === 'categorical' || declaredType === 'text') && nonZeroBinCount > maxCategoricalBins) {
-    return 'numeric';
-  }
-
-  // If no type specified, infer from non-zero bin count
-  if (!declaredType || declaredType === 'unknown') {
-    return nonZeroBinCount <= 10 ? 'categorical' : 'numeric';
-  }
-
-  // Categorical types
-  if (declaredType === 'categorical' || declaredType === 'boolean' || declaredType === 'text') {
-    return 'categorical';
-  }
-
-  return 'numeric';
-}
-
-/**
  * Prepare stacked bins from histogram data (object format: {binIndex: count}).
  * Calculates x0/x1 positions for each bin based on proportional widths.
  *
@@ -238,39 +206,71 @@ export function binOfValue(value: number, binCount: number): number {
   return bin;
 }
 
-/**
- * The category codes counted in each bin. Category codes are min-max normalised
- * like every feature, so code c of K categories is the value c / (K − 1). With
- * one bin per category (wizard datasets) bin c holds code c; with the CLI's fixed
- * 20 bins several categories can share a bin, and some bins hold none.
- */
-export function categoryCodesByBin(binCount: number, categoryCount: number): Map<number, number[]> {
-  const byBin = new Map<number, number[]>();
-  for (let code = 0; code < categoryCount; code++) {
-    const value = categoryCount > 1 ? code / (categoryCount - 1) : 0;
-    const bin = binOfValue(value, binCount);
-    const codes = byBin.get(bin);
-    if (codes) codes.push(code);
-    else byBin.set(bin, [code]);
-  }
-  return byBin;
-}
-
-/** Label of a bin from the names of the categories it holds: all of them, or the first and last of many. */
+/** Label of a bar from the names of the categories it holds: all of them, or the first and last of many. */
 export function binCategoryLabel(names: readonly string[]): string {
   if (names.length <= 3) return names.join(', ');
   return `${names[0]} … ${names[names.length - 1]} (${names.length.toLocaleString('en-US')} categories)`;
 }
 
-/** Category label per histogram bin, naming the categories counted in it (see `categoryCodesByBin`). */
-export function categoryLabelsByBin(histogram: Histogram, categories: string[] | undefined): Map<number, string> {
-  if (!categories?.length) {
-    return new Map();
+/**
+ * At most this many bars in a categorical histogram. The sidebar's histograms are
+ * about 280 px wide, and a bar is at least 6 px wide plus a 1 px gap, so 40 bars
+ * still fit side by side and can be hovered and clicked one by one.
+ */
+export const MAX_CATEGORY_BARS = 40;
+
+/** A bar of a categorical histogram: the items of the consecutive category codes `first` … `last`. */
+export interface CategoryBar {
+  /** The bar's index, from 0. */
+  bin: number;
+  first: number;
+  last: number;
+  /** Number of items in these categories. */
+  value: number;
+  label: string;
+}
+
+/** How many consecutive categories share a bar: 1 up to `maxBars` categories, more above. */
+export function categoriesPerBar(categoryCount: number, maxBars = MAX_CATEGORY_BARS): number {
+  return categoryCount <= maxBars ? 1 : Math.ceil(categoryCount / maxBars);
+}
+
+/** The bar of a category code (see `categoryBars`). */
+export function categoryBarOf(code: number, categoryCount: number, maxBars = MAX_CATEGORY_BARS): number {
+  return Math.floor(code / categoriesPerBar(categoryCount, maxBars));
+}
+
+/**
+ * Items per category code (an item's code comes from `categoryCodeOf`,
+ * `shared/helpers/color-helper.ts`); codes that are undefined or out of range
+ * count for no category.
+ */
+export function countCategoryCodes(codes: Iterable<number | undefined>, categoryCount: number): number[] {
+  const counts = new Array<number>(categoryCount).fill(0);
+  for (const code of codes) {
+    if (code !== undefined && Number.isInteger(code) && code >= 0 && code < categoryCount) counts[code]++;
   }
-  const binCount = Object.keys(histogram).length;
-  const labels = new Map<number, string>();
-  categoryCodesByBin(binCount, categories.length).forEach((codes, bin) => {
-    labels.set(bin, binCategoryLabel(codes.map(code => categories[code])));
-  });
-  return labels;
+  return counts;
+}
+
+/**
+ * The bars of a categorical histogram, from the items' counts per category: one bar
+ * per category, so a bar and its filter hold exactly one category. A feature with
+ * more than `maxBars` categories gets bars of consecutive categories instead, each
+ * labelled with the categories it holds.
+ */
+export function categoryBars(
+  counts: readonly number[],
+  categories: readonly string[],
+  maxBars = MAX_CATEGORY_BARS
+): CategoryBar[] {
+  const size = categoriesPerBar(categories.length, maxBars);
+  const bars: CategoryBar[] = [];
+  for (let first = 0; first < categories.length; first += size) {
+    const last = Math.min(categories.length, first + size) - 1;
+    let value = 0;
+    for (let code = first; code <= last; code++) value += counts[code] ?? 0;
+    bars.push({ bin: bars.length, first, last, value, label: binCategoryLabel(categories.slice(first, last + 1)) });
+  }
+  return bars;
 }

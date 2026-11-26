@@ -20,14 +20,17 @@ import { FilterMode } from '../../shared/enum/filter-mode';
 import { Subscription } from 'rxjs';
 import { COLOR_SCALES, ColorScale, getColorScaleById, paletteColor } from '../../shared/interfaces/color-scale';
 import { CategoryFilter } from '../../shared/filter/category-filter';
+import { GlyphObject } from '../../glyph/glyph-object';
 import { Histogram, StackedBin } from '../../shared/types/histogram.types';
+import { categoryCodeOf, categoryLookup } from '../../shared/helpers/color-helper';
 import {
-  prepareStackedBinsFromObject,
-  getEffectiveHistogramType,
-  formatBinTooltip,
+  CategoryBar,
   binOfValue,
-  categoryCodesByBin,
-  binCategoryLabel,
+  categoryBarOf,
+  categoryBars,
+  countCategoryCodes,
+  formatBinTooltip,
+  prepareStackedBinsFromArray,
 } from '../../shared/utils/histogram.utils';
 
 /** Tolerance for a brush edge that lies on a bar edge (pixel → bin rounding). */
@@ -81,11 +84,12 @@ export class HistogramComponent implements OnInit, AfterViewInit, OnChanges, OnD
   private brushGroup: any;
   /** Brushed bins (first and last, inclusive); kept as bins so the brush survives a resize. */
   private brushBins: [number, number] | null = null;
+  /** Clicked bars of a categorical histogram (indexes into `bars`). */
   private selectedBins = new Set<number>();
-  private cachedStackedBins: StackedBin[] | null = null;
-  private binToCategory = new Map<number, string>();
-  /** Lowest category code per bin: its palette colour is the bar's, as in the glyphs. */
-  private binToFirstCode = new Map<number, number>();
+  /** The bars of a feature with categories: one per category, or ranges of many (see `categoryBars`). */
+  private bars: CategoryBar[] = [];
+  /** The items the category bars were counted from; other items (a dataset switch) recount them. */
+  private barsCountedFrom?: Map<string, GlyphObject>;
 
   private selectionCounts: Map<number, number> | null = null;
   private totalCounts: Map<number, number> | null = null;
@@ -114,7 +118,6 @@ export class HistogramComponent implements OnInit, AfterViewInit, OnChanges, OnD
       const newWidth = container.clientWidth - this.margin.left - this.margin.right;
       if (newWidth > 0 && newWidth !== this.width) {
         this.width = newWidth;
-        this.cachedStackedBins = null;
         d3.select(container)
           .select('svg')
           .attr('width', this.width + this.margin.left + this.margin.right);
@@ -160,6 +163,8 @@ export class HistogramComponent implements OnInit, AfterViewInit, OnChanges, OnD
       this.selectedBins.clear();
       changed = true;
     }
+    // Category bars are counted from the active items; new items (another dataset) recount them.
+    if (this.hasCategories() && this.dataProvider.getGlyphDataSync?.() !== this.barsCountedFrom) changed = true;
     const hadOverlay = this.selectionCounts !== null;
     this.computeSelectionOverlay();
     if (changed || hadOverlay || this.selectionCounts !== null) this.updateChart();
@@ -176,9 +181,8 @@ export class HistogramComponent implements OnInit, AfterViewInit, OnChanges, OnD
   }
 
   ngOnChanges(changes: SimpleChanges): void {
-    if (changes['histogramData'] && !changes['histogramData'].firstChange) {
-      this.updateChart();
-    }
+    const changed = ['histogramData', 'categories'].some(name => changes[name] && !changes[name].firstChange);
+    if (changed) this.updateChart();
   }
 
   private createHistogram(): void {
@@ -201,78 +205,74 @@ export class HistogramComponent implements OnInit, AfterViewInit, OnChanges, OnD
 
   private updateChart(): void {
     // Without a width every bar would get a negative width (invalid SVG).
-    if (!this.svg || !this.histogramData || this.width <= 0) return;
-
-    // Clear cached bins when data changes
-    this.cachedStackedBins = null;
+    if (!this.svg || this.width <= 0) return;
 
     this.svg.selectAll('*').remove();
 
-    // Validate and infer effective type based on data characteristics
-    const effectiveType = this.getEffectiveType();
-
-    if (effectiveType === 'numeric') {
-      this.drawNumericHistogram();
-    } else {
+    // A feature with categories gets its bars from the categories (one per category);
+    // every other feature the numeric histogram of the dataset meta, with a brush.
+    if (this.hasCategories()) {
       this.drawCategoricalStack();
+    } else if (this.histogramData) {
+      this.drawNumericHistogram();
     }
+  }
+
+  private hasCategories(): boolean {
+    return (this.categories?.length ?? 0) > 0;
+  }
+
+  /** The item's normalised value of this feature, as the filters read it. */
+  private featureValue(item: GlyphObject): number | undefined {
+    return item.features?.[item.currentContext]?.[this.property];
+  }
+
+  /** The item's category code of this feature, as `CategoryFilter` reads it (`categoryCodeOf`). */
+  private categoryCode(item: GlyphObject, lookup: ReadonlyMap<string, number>): number | undefined {
+    return categoryCodeOf(item.values?.[this.property], this.featureValue(item), lookup);
   }
 
   /**
-   * Determine the effective rendering type based on declared type and data characteristics.
-   * If categorical type has too many bins, fall back to numeric histogram.
-   * Uses cached stacked bins to avoid duplicating prepareStackedBins logic.
+   * Count the active items per category and lay out the bars. The stored histogram
+   * isn't used: older datasets have fewer bins than categories (the CLI wrote 20).
    */
-  private getEffectiveType(): string {
-    // Prepare stacked bins once and cache for reuse
-    if (!this.cachedStackedBins) {
-      this.cachedStackedBins = this.prepareStackedBins();
-    }
-
-    const nonZeroBinCount = this.cachedStackedBins.length;
-    const effectiveType = getEffectiveHistogramType(this.type, nonZeroBinCount);
-
-    if (this.type === 'categorical' && effectiveType === 'numeric') {
-      console.warn(
-        `Feature "${this.property}" has ${nonZeroBinCount} categories (>40), rendering as numeric histogram`
-      );
-    }
-
-    return effectiveType;
-  }
-
-  private prepareStackedBins(): StackedBin[] {
-    return prepareStackedBinsFromObject(this.histogramData, { availableWidth: this.width });
+  private countCategoryBars(): StackedBin[] {
+    const categories = this.categories ?? [];
+    const items: Map<string, GlyphObject> | undefined = this.dataProvider.getGlyphDataSync?.();
+    this.barsCountedFrom = items;
+    const lookup = categoryLookup(categories);
+    const codes = items ? Array.from(items.values(), item => this.categoryCode(item, lookup)) : [];
+    this.bars = categoryBars(countCategoryCodes(codes, categories.length), categories);
+    return prepareStackedBinsFromArray(
+      this.bars.map(bar => bar.value),
+      this.bars.map(bar => bar.label),
+      { availableWidth: this.width, minWidth: 6 }
+    );
   }
 
   /** Visual-only: update bar fill colors based on selectedBins and selectionCounts. */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  private applyCategoricalFill(bars: d3.Selection<SVGRectElement, any, any, any>, totalBins: number): void {
+  private applyCategoricalFill(bars: d3.Selection<SVGRectElement, any, any, any>): void {
     const hasSelection = this.selectionCounts != null && this.selectionCounts.size > 0;
 
     if (this.selectedBins.size === 0) {
-      bars.attr('fill', (d: { bin: number }) => (hasSelection ? '#d4d4d4' : this.getBarColor(d.bin, totalBins)));
+      bars.attr('fill', (d: { bin: number }) => (hasSelection ? '#d4d4d4' : this.getCategoryBarColor(d.bin)));
     } else {
       bars.attr('fill', (d: { bin: number }) =>
-        this.selectedBins.has(d.bin) ? (hasSelection ? '#d4d4d4' : this.getBarColor(d.bin, totalBins)) : '#bdbdbd'
+        this.selectedBins.has(d.bin) ? (hasSelection ? '#d4d4d4' : this.getCategoryBarColor(d.bin)) : '#bdbdbd'
       );
     }
   }
 
   private drawCategoricalStack(): void {
-    if (!this.histogramData || !this.svg) return;
+    if (!this.svg) return;
 
     // Clear brush selection when switching to categorical mode
     this.brushBins = null;
 
-    // Use cached bins if available, otherwise prepare them
-    const bins = this.cachedStackedBins || this.prepareStackedBins();
-    this.buildBinCategoryMap();
+    const bins = this.countCategoryBars();
     const tooltip = this.createTooltip();
 
-    this.svg.selectAll('*').remove();
-
-    const originalBinCount = Object.keys(this.histogramData).length;
     const hasSelection = this.selectionCounts != null && this.selectionCounts.size > 0;
 
     const bars = this.svg
@@ -287,7 +287,7 @@ export class HistogramComponent implements OnInit, AfterViewInit, OnChanges, OnD
       .attr('height', this.innerHeight)
       .attr('rx', 3)
       .attr('ry', 3)
-      .attr('fill', (d: { bin: number }) => (hasSelection ? '#d4d4d4' : this.getBarColor(d.bin, originalBinCount)))
+      .attr('fill', (d: { bin: number }) => (hasSelection ? '#d4d4d4' : this.getCategoryBarColor(d.bin)))
       .style('cursor', 'pointer')
       .on('mousemove', (event: MouseEvent) => {
         const rect = event.currentTarget as SVGRectElement;
@@ -297,7 +297,7 @@ export class HistogramComponent implements OnInit, AfterViewInit, OnChanges, OnD
 
         tooltip
           .style('opacity', 1)
-          .text(this.getCategoricalValue(d.bin))
+          .text(this.bars[d.bin]?.label ?? '')
           .style('left', `${x + 10}px`)
           .style('top', `${y - 8}px`);
       })
@@ -313,7 +313,7 @@ export class HistogramComponent implements OnInit, AfterViewInit, OnChanges, OnD
           this.selectedBins.add(d.bin);
         }
 
-        this.applyCategoricalFill(bars, originalBinCount);
+        this.applyCategoricalFill(bars);
         this.filteringFromBins(Array.from(this.selectedBins));
       });
 
@@ -346,23 +346,7 @@ export class HistogramComponent implements OnInit, AfterViewInit, OnChanges, OnD
         .attr('pointer-events', 'none');
     }
 
-    this.applyCategoricalFill(bars, originalBinCount);
-  }
-
-  private buildBinCategoryMap() {
-    this.binToCategory.clear();
-    this.binToFirstCode.clear();
-    const categories = this.categories;
-    if (!categories?.length) return;
-    const binCount = Object.keys(this.histogramData).length;
-    categoryCodesByBin(binCount, categories.length).forEach((codes, bin) => {
-      this.binToCategory.set(bin, binCategoryLabel(codes.map(code => categories[code])));
-      this.binToFirstCode.set(bin, codes[0]);
-    });
-  }
-
-  private getCategoricalValue(bin: number): string {
-    return this.binToCategory.get(bin) ?? `Category ${bin}`;
+    this.applyCategoricalFill(bars);
   }
 
   private drawNumericHistogram(): void {
@@ -370,9 +354,6 @@ export class HistogramComponent implements OnInit, AfterViewInit, OnChanges, OnD
 
     // Clear categorical selection when switching to numeric mode
     this.selectedBins.clear();
-
-    // Build category map for categorical columns that fell back to numeric rendering (>40 categories)
-    this.buildBinCategoryMap();
 
     const bins = Object.keys(this.histogramData).map(k => ({ bin: +k, value: this.histogramData[k] }));
 
@@ -468,17 +449,13 @@ export class HistogramComponent implements OnInit, AfterViewInit, OnChanges, OnD
         const binData = bins.find(b => b.bin === bin);
         if (!binData) return;
 
-        // Use category name if available (categorical column rendered as numeric due to >40 categories)
-        const label =
-          this.binToCategory.size > 0
-            ? this.getCategoricalValue(binData.bin)
-            : formatBinTooltip(
-                binData.bin,
-                bins.length,
-                this.originalMin ?? this.featureMin,
-                this.originalMax ?? this.featureMax,
-                this.type
-              );
+        const label = formatBinTooltip(
+          binData.bin,
+          bins.length,
+          this.originalMin ?? this.featureMin,
+          this.originalMax ?? this.featureMax,
+          this.type
+        );
 
         tooltip
           .style('opacity', 1)
@@ -559,26 +536,42 @@ export class HistogramComponent implements OnInit, AfterViewInit, OnChanges, OnD
     return Math.max(0, this.xScale(1) - this.xScale(0) - 1);
   }
 
+  /** Colour of a numeric histogram bar: its position in the feature's range. */
   private getBarColor(bin: number, binCount: number): string {
     if (!this.colorScale || this.configuration.colorFeature !== this.property) {
       return this.defaultBarColor;
     }
-
-    // Palettes colour the category codes in order, like the glyphs; a bar shared
-    // by several categories (CLI datasets) takes the colour of its first one.
-    if (this.colorScale.type === 'categorical' && this.categories?.length) {
-      return paletteColor(this.colorScale, this.binToFirstCode.get(bin) ?? bin);
-    }
-
     const t = binCount > 1 ? bin / (binCount - 1) : 0;
     return this.colorScale.scale(t);
   }
 
-  /** Filter by the clicked bars of a categorical histogram: exactly the items counted in them. */
+  /**
+   * Colour of a category bar: its category's colour in the glyphs (`featureColor`).
+   * Palettes colour the category codes in order; a numeric scale maps code c of K
+   * to c / (K − 1). A bar of several categories takes the colour of its first one.
+   */
+  private getCategoryBarColor(bin: number): string {
+    const bar = this.bars[bin];
+    if (!bar || !this.colorScale || this.configuration.colorFeature !== this.property) {
+      return this.defaultBarColor;
+    }
+    if (this.colorScale.type === 'categorical') {
+      return paletteColor(this.colorScale, bar.first);
+    }
+    const categoryCount = this.categories?.length ?? 0;
+    return this.colorScale.scale(categoryCount > 1 ? bar.first / (categoryCount - 1) : 0);
+  }
+
+  /** Filter by the clicked bars of a categorical histogram: exactly the items of their categories. */
   private filteringFromBins(selectedBins: number[]): void {
     this.dataProvider.ensureFilter(this.categoryFilter);
-    if (selectedBins.length === 0) this.categoryFilter.clear();
-    else this.categoryFilter.setBins(selectedBins, Object.keys(this.histogramData).length);
+    const codes: number[] = [];
+    for (const bin of selectedBins) {
+      const bar = this.bars[bin];
+      if (bar) for (let code = bar.first; code <= bar.last; code++) codes.push(code);
+    }
+    if (codes.length === 0) this.categoryFilter.clear();
+    else this.categoryFilter.setCategories(codes, this.categories ?? []);
     this.refreshAndRedraw();
   }
 
@@ -613,27 +606,35 @@ export class HistogramComponent implements OnInit, AfterViewInit, OnChanges, OnD
 
   /** Per bin, how many items of the canvas selections it counts, and how many items in all. */
   private computeSelectionOverlay(): void {
-    const glyphMap = this.dataProvider.getGlyphDataSync?.();
+    const glyphMap: Map<string, GlyphObject> | undefined = this.dataProvider.getGlyphDataSync?.();
     const selections = (this.dataProvider.getFilters() as readonly ItemFilter[]).filter(
       (f): f is IdFilter => f instanceof IdFilter && !f.empty()
     );
-    if (!glyphMap || !this.histogramData || selections.length === 0) {
+    const categoryCount = this.categories?.length ?? 0;
+    if (!glyphMap || (categoryCount === 0 && !this.histogramData) || selections.length === 0) {
       this.selectionCounts = null;
       this.totalCounts = null;
       return;
     }
 
-    const binCount = Object.keys(this.histogramData).length;
+    // Each item is counted in the bar that counts it in the histogram itself: its
+    // category's bar, or the numeric bin of its normalised value.
+    const binCount = this.histogramData ? Object.keys(this.histogramData).length : 0;
+    const lookup = categoryLookup(this.categories ?? []);
+    const barOf = (glyph: GlyphObject): number | undefined => {
+      if (categoryCount > 0) {
+        const code = this.categoryCode(glyph, lookup);
+        return code === undefined ? undefined : categoryBarOf(code, categoryCount);
+      }
+      const value = this.featureValue(glyph);
+      return typeof value === 'number' && !Number.isNaN(value) ? binOfValue(value, binCount) : undefined;
+    };
     const selCounts = new Map<number, number>();
     const totCounts = new Map<number, number>();
 
-    // Each item is counted in the bin of its normalised value, as in the histogram itself.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    glyphMap.forEach((glyph: any) => {
-      const featureValue = glyph.features?.['1']?.[this.property];
-      if (typeof featureValue !== 'number' || Number.isNaN(featureValue)) return;
-
-      const bin = binOfValue(featureValue, binCount);
+    glyphMap.forEach(glyph => {
+      const bin = barOf(glyph);
+      if (bin === undefined) return;
       totCounts.set(bin, (totCounts.get(bin) || 0) + 1);
       // Selections of several canvases add up, like in the filters.
       if (selections.some(selection => selection.inFilter(glyph))) {

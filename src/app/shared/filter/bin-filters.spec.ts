@@ -48,35 +48,57 @@ describe('FeatureFilter', () => {
 });
 
 describe('CategoryFilter', () => {
-  // Regression: a clicked bar's range was padded on both sides, so a category on
-  // the bar's edge was picked up from the neighbouring bar too (nutrients
-  // "group": bar 4 selected Cereal Grains and also Dairy and Egg Products of bar 5).
-  it('keeps exactly the items counted in the clicked bars', () => {
-    // 25 categories in 20 bins: code c is the value c / 24.
-    const cerealGrains = item('cereal', 5 / 24); // bin 4
-    const dairy = item('dairy', 6 / 24); // bin 5, exactly on its lower edge
+  /** 25 categories, as the food groups of the bundled nutrients dataset. */
+  const GROUPS = ['Baby Foods', 'Baked Products', ...Array.from({ length: 23 }, (_, i) => `Group ${i + 2}`)];
+
+  /** An item with the original value `original` and the normalised value `value`. */
+  function categoryItem(id: string, value: number, original?: string): GlyphObject {
+    const glyph = item(id, value);
+    if (original !== undefined) glyph.values = { f: original };
+    return glyph;
+  }
+
+  // Regression (review of #105): nutrients "group" has 25 food groups, but the CLI
+  // stored 20 histogram bins, so the first bar held Baby Foods and Baked Products,
+  // and selecting Baby Foods kept the Baked Products items too.
+  it('keeps exactly the items of the chosen categories', () => {
+    const babyFoods = categoryItem('baby', 0, 'Baby Foods');
+    const bakedProducts = categoryItem('baked', 1 / 24, 'Baked Products');
     const filter = new CategoryFilter('f');
 
-    filter.setBins([4], 20);
+    filter.setCategories([0], GROUPS);
 
-    expect(filter.inFilter(cerealGrains)).toBe(true);
-    expect(filter.inFilter(dairy)).toBe(false);
+    expect(filter.inFilter(babyFoods)).toBe(true);
+    expect(filter.inFilter(bakedProducts)).toBe(false);
   });
 
-  it('accepts several bars', () => {
+  // The CLI zeroes normalised values below 1e-3, so the normalised value can't tell
+  // these categories apart; the original value can.
+  it('reads the category from the original value', () => {
     const filter = new CategoryFilter('f');
 
-    filter.setBins([0, 2], 3);
+    filter.setCategories([1], GROUPS);
+
+    expect(filter.inFilter(categoryItem('baked', 0, 'Baked Products'))).toBe(true);
+    expect(filter.inFilter(categoryItem('baby', 0, 'Baby Foods'))).toBe(false);
+  });
+
+  it('falls back to the normalised value without an original value', () => {
+    const filter = new CategoryFilter('f');
+
+    filter.setCategories([0, 2], ['a', 'b', 'c']);
 
     expect([0, 0.5, 1].map(value => filter.inFilter(item(String(value), value)))).toEqual([true, false, true]);
+    expect(filter.inFilter(item('missing', undefined))).toBe(false);
   });
 
-  it('is empty after clear and refuses bins outside the histogram', () => {
+  it('is empty after clear and refuses codes outside the categories', () => {
     const filter = new CategoryFilter('f');
-    filter.setBins([1], 3);
+    filter.setCategories([1], ['a', 'b', 'c']);
     filter.clear();
 
     expect(filter.empty()).toBe(true);
-    expect(() => filter.setBins([3], 3)).toThrow(RangeError);
+    expect(() => filter.setCategories([3], ['a', 'b', 'c'])).toThrow(RangeError);
+    expect(() => filter.setCategories([0], [])).toThrow(RangeError);
   });
 });

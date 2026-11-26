@@ -300,6 +300,28 @@ def _meta_categories(column: FeatureColumn, source: pd.Series) -> list[str]:
     return _categories(source)
 
 
+def _category_codes(column: FeatureColumn, source: pd.Series, categories: list[str]) -> np.ndarray:
+    """
+    Category code (index in categories) of every item with a known value. A label-encoded
+    column has a code for every item, missing text included (it is a category of its own);
+    other categorical columns leave their missing values out.
+    """
+    if column.encoding == "label":
+        return LabelEncoder().fit_transform(_filled_text(source))  # the codes _encode writes
+    index = {category: code for code, category in enumerate(categories)}
+    return np.array([index[str(value)] for value in source.dropna()], dtype=int)
+
+
+def category_histogram(codes: np.ndarray, num_categories: int) -> dict[str, float]:
+    """
+    One bin per category with the share of the items in it, as the wizard's pipeline
+    writes it (preprocessing_processor_config.build_dataset_collection).
+    """
+    counts = np.bincount(np.asarray(codes, dtype=int), minlength=num_categories)
+    total = counts.sum()
+    return {str(j): float(counts[j] / total) if total > 0 else 0.0 for j in range(num_categories)}
+
+
 def _column_meta(col_numeric: pd.Series, histogram_bins: int) -> dict:
     # Bin n is the n-th part of [min, max], as the dashboard reads it. A constant
     # column (all 0 once normalized) belongs in bin 0; np.histogram would centre
@@ -327,13 +349,17 @@ def generate_meta(
     """
     Write <base>.meta.json with the statistics of each feature column of features_df
     and the categories of its source column in source_df (none for a one-hot column:
-    its 0/1 values are not category codes).
+    its 0/1 values are not category codes). A feature with categories gets one
+    histogram bin per category, the others histogram_bins bins of their range.
     """
     meta_features = {}
 
     for i, column in enumerate(columns):
         entry = _column_meta(features_df[column.name], histogram_bins)
-        categories = _meta_categories(column, source_df[column.source])
+        source = source_df[column.source]
+        categories = _meta_categories(column, source)
+        if categories:
+            entry["histogram"] = category_histogram(_category_codes(column, source, categories), len(categories))
         meta_features[str(i + 1)] = {"histogram": entry.pop("histogram"), "categories": categories, **entry}
 
     filename = f"{output_path_base}.meta.json"

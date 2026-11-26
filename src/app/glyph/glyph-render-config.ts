@@ -19,7 +19,7 @@ export interface GlyphRenderConfig {
   colorFeature: string;
   featureTypes: Record<string, string>;
   featureMaxValues: Record<string, number>;
-  featureCategoryCounts: Record<string, number>;
+  featureCategoryLookups: Record<string, ReadonlyMap<string, number>>;
   colorScale: ColorScale | undefined;
   glyphType: GlyphType;
   scaleLinear: boolean;
@@ -48,7 +48,7 @@ export function buildGlyphRenderConfig(
     colorFeature: config.colorFeature,
     featureTypes: config.featureTypes,
     featureMaxValues: config.featureMaxValues,
-    featureCategoryCounts: config.featureCategoryCounts,
+    featureCategoryLookups: config.featureCategoryLookups,
     colorScale: config.colorScale,
     glyphType: glyphConfig.glyphType,
     scaleLinear: glyphConfig.scaleLinear,

@@ -38,6 +38,7 @@ GlyphSpace has no version numbers yet, so releases are named by the date they re
 - The Python runtime of the import wizard (about 40 MB) is loaded only when the wizard opens or an imported dataset's images are shown, no longer on every visit ([#107](https://github.com/visualengineers/glyphspace/pull/107)).
 - A Python worker that crashes or exceeds its time limit is replaced and gets the uploaded files back ([#107](https://github.com/visualengineers/glyphspace/pull/107)).
 - A column of the uploaded file without settings is reported as an error instead of being processed as a feature ([#107](https://github.com/visualengineers/glyphspace/pull/107)).
+- The command-line tool and the bundled datasets store one histogram bin per category for categorical features, like datasets from the wizard; before, the tool wrote 20 bins, so in `nutrients` several food groups shared a bin ([#106](https://github.com/visualengineers/glyphspace/pull/106)).
 - A processed dataset reaches the dashboard only through **Open in Glyphspace**; background projections that finish later are added to that dataset ([#108](https://github.com/visualengineers/glyphspace/pull/108)).
 - The wizard storage format is now version 4; saved wizard sessions are migrated ([#108](https://github.com/visualengineers/glyphspace/pull/108)).
 
@@ -85,6 +86,7 @@ GlyphSpace has no version numbers yet, so releases are named by the date they re
 - A dataset processed again under the same name no longer offers projections it lost ([#105](https://github.com/visualengineers/glyphspace/pull/105)).
 - The CSV export quotes its header, so a column label with a comma no longer shifts the columns ([#105](https://github.com/visualengineers/glyphspace/pull/105)).
 - A dataset that can't be saved in the browser, for example because storage is full, shows a warning instead of failing silently. A tab running an older version no longer makes saved datasets hang ([#105](https://github.com/visualengineers/glyphspace/pull/105)).
+- Categorical histograms show one bar per category, counted from the items, so selecting a category keeps only its items: in the bundled `nutrients` data, the "Baby Foods" bar no longer brings in "Baked Products". Glyphs take their category colour from the same rule, so categories written as unevenly spaced numbers (3, 4, 5, 6, 8 cylinders) no longer share a colour on the canvas ([#105](https://github.com/visualengineers/glyphspace/pull/105)).
 - The sample data attribution in Step 1 links the CC BY 4.0 licence and says what was changed ([#106](https://github.com/visualengineers/glyphspace/pull/106)).
 - Items whose ID looks like a number (`007`, `1.0`, a 19-digit ID) keep their ID and their positions; before, they had no position in imported datasets ([#107](https://github.com/visualengineers/glyphspace/pull/107)).
 - An upload no longer fails with "Unexpected token 'N'" when a column has a single value, the file has a single row, or a value is infinite ([#107](https://github.com/visualengineers/glyphspace/pull/107)).

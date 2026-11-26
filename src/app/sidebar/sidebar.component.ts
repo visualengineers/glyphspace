@@ -275,6 +275,6 @@ export class SidebarComponent implements OnInit, OnDestroy {
       return;
     }
     this.legendLengths = glyph.axisLengths(this.axes, this.config.featureMaxValues, this.glyphConfig.scaleLinear);
-    this.legendColor = this.config.getRgbaColor(glyph.features);
+    this.legendColor = this.config.getRgbaColor(glyph.features, glyph.values);
   }
 }

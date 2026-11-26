@@ -3,11 +3,11 @@ import { BehaviorSubject, Subject } from 'rxjs';
 import { InteractionCommand } from '../shared/enum/interaction-command';
 import { GlyphObject } from '../glyph/glyph-object';
 import * as d3 from 'd3';
-import { Features } from '../shared/interfaces/glyph-feature';
+import { Features, StringStringMap } from '../shared/interfaces/glyph-feature';
 import { hexToRgb } from '../shared/helpers/d3-helper';
 import { GlyphConfiguration } from '../glyph/glyph-configuration';
 import { COLOR_SCALES, ColorScale, resolveColorScaleId } from '../shared/interfaces/color-scale';
-import { featureColor } from '../shared/helpers/color-helper';
+import { categoryLookup, featureColor } from '../shared/helpers/color-helper';
 import { canAddGlyphAxis, canRemoveGlyphAxis } from '../glyph/glyph-axes';
 
 @Injectable({
@@ -23,6 +23,7 @@ export class ConfigService {
   private _featureTypes: Record<string, string> = {};
   private _featureMaxValues: Record<string, number> = {};
   private _featureCategoryCounts: Record<string, number> = {};
+  private _featureCategoryLookups: Record<string, ReadonlyMap<string, number>> = {};
   private _selectedColorScale = 0;
 
   // Flag to indicate if a modal (like preprocessing wizard) is open
@@ -106,10 +107,12 @@ export class ConfigService {
     this.commandSubject.next(InteractionCommand.clearselection);
   }
 
-  getRgbaColor(features: Features): string {
+  /** Color of an item, from its features and (for its category) its original values, as the canvases draw it. */
+  getRgbaColor(features: Features, values?: StringStringMap): string {
     const scale = this.colorScale;
     if (features == null || !scale) return hexToRgb('#00cc88');
-    return hexToRgb(featureColor(scale, features['1'][this._colorFeature], this._colorFeature, this));
+    const feature = this._colorFeature;
+    return hexToRgb(featureColor(scale, features['1'][feature], feature, this, values?.[feature]));
   }
 
   getConfiguration(): GlyphConfiguration {
@@ -202,12 +205,23 @@ export class ConfigService {
     return this._featureMaxValues;
   }
 
-  /** Number of categories of each feature that has categories (from the dataset meta). */
-  set featureCategoryCounts(counts: Record<string, number>) {
-    this._featureCategoryCounts = { ...counts };
+  /**
+   * The categories of each feature that has categories, in code order (from the
+   * dataset meta). Their counts and the name → code lookups derive from them.
+   */
+  set featureCategories(categories: Record<string, readonly string[]>) {
+    const entries = Object.entries(categories).filter(([, names]) => names.length > 0);
+    this._featureCategoryCounts = Object.fromEntries(entries.map(([id, names]) => [id, names.length]));
+    this._featureCategoryLookups = Object.fromEntries(entries.map(([id, names]) => [id, categoryLookup(names)]));
   }
 
+  /** Number of categories of each feature that has categories. */
   get featureCategoryCounts(): Record<string, number> {
     return this._featureCategoryCounts;
+  }
+
+  /** The code of each category name, for each feature that has categories (`categoryCodeOf`). */
+  get featureCategoryLookups(): Record<string, ReadonlyMap<string, number>> {
+    return this._featureCategoryLookups;
   }
 }
