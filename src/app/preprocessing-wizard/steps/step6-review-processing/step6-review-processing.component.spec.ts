@@ -151,6 +151,31 @@ describe('Step6ReviewProcessingComponent – summary and deep links', () => {
     expect(getComputedStyle(el.querySelector('.review-section .columns-table') as Element).overflowY).toBe('auto');
   });
 
+  // #109: in a window too low for the summary, the table's minimum height and the
+  // info box, the step's content overflowed its box, and the sticky button bar
+  // covered the info box at every scroll position.
+  it('scrolls when the review does not fit, and the button bar never covers the info box', () => {
+    const el = render();
+    shellScroller = mountInShellLayout(el, 520);
+    const scroller = shellScroller;
+    const infoBox = el.querySelector<HTMLElement>('.review-section .info-box');
+    const table = el.querySelector<HTMLElement>('.review-section .columns-table');
+    const buttonBar = el.querySelector<HTMLElement>('.action-buttons');
+    if (!infoBox || !table || !buttonBar) throw new Error('review not rendered');
+
+    // The step scrolls instead of squeezing its content under the button bar …
+    expect(scroller.scrollHeight).toBeGreaterThan(scroller.clientHeight);
+    scroller.scrollTop = scroller.scrollHeight;
+
+    // … so at the bottom the info box ends above the bar, inside the visible area,
+    expect(infoBox.getBoundingClientRect().bottom).toBeLessThanOrEqual(buttonBar.getBoundingClientRect().top + 0.5);
+    expect(buttonBar.getBoundingClientRect().bottom).toBeLessThanOrEqual(scroller.getBoundingClientRect().bottom + 0.5);
+    // and the column table keeps its minimum height (header row plus five rows).
+    expect(table.getBoundingClientRect().height).toBeGreaterThanOrEqual(
+      parseFloat(getComputedStyle(table).minHeight) - 0.5
+    );
+  });
+
   function cardTitles(el: HTMLElement): string[] {
     return Array.from(el.querySelectorAll('.summary-card .card-label')).map(h =>
       (h.textContent ?? '').replace(/\s+/g, ' ').trim()

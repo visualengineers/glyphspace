@@ -109,6 +109,7 @@ GlyphSpace has no version numbers yet, so releases are named by the date they re
 - Ctrl+Z works on checkboxes, radio buttons and selects, and the fill value records one undo entry per edit instead of one per keystroke ([#108](https://github.com/visualengineers/glyphspace/pull/108)).
 - Item images are stored only when the dataset is opened, so images of a dataset never opened can't appear for a later one with the same name ([#108](https://github.com/visualengineers/glyphspace/pull/108)).
 - A failed save of the wizard state no longer brings back an older session after a reload, and the wizard reopens on the step shown last ([#108](https://github.com/visualengineers/glyphspace/pull/108)).
+- The review step scrolls when the window is too low for it, so its button bar no longer hides the processing info box below the column table ([#109](https://github.com/visualengineers/glyphspace/issues/109), [#108](https://github.com/visualengineers/glyphspace/pull/108)).
 
 ### Security
 
