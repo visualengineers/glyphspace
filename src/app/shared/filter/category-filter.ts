@@ -1,5 +1,5 @@
 import { GlyphObject } from '../../glyph/glyph-object';
-import { categoryCodeOf, categoryLookup } from '../utils/histogram.utils';
+import { categoryCodeOf, categoryLookup } from '../helpers/color-helper';
 import { ItemFilter } from './item-filter';
 
 /**

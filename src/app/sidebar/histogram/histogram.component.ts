@@ -22,13 +22,12 @@ import { COLOR_SCALES, ColorScale, getColorScaleById, paletteColor } from '../..
 import { CategoryFilter } from '../../shared/filter/category-filter';
 import { GlyphObject } from '../../glyph/glyph-object';
 import { Histogram, StackedBin } from '../../shared/types/histogram.types';
+import { categoryCodeOf, categoryLookup } from '../../shared/helpers/color-helper';
 import {
   CategoryBar,
   binOfValue,
   categoryBarOf,
   categoryBars,
-  categoryCodeOf,
-  categoryLookup,
   countCategoryCodes,
   formatBinTooltip,
   prepareStackedBinsFromArray,

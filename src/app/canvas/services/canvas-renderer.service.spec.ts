@@ -34,7 +34,7 @@ function renderConfig(glyphType = GlyphType.Star): GlyphRenderConfig {
     colorFeature: '1',
     featureTypes: {},
     featureMaxValues: {},
-    featureCategoryCounts: {},
+    featureCategoryLookups: {},
     colorScale: getColorScaleById(2),
     glyphType,
     scaleLinear: false,

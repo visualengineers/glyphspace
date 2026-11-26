@@ -5,8 +5,6 @@ import {
   categoriesPerBar,
   categoryBarOf,
   categoryBars,
-  categoryCodeOf,
-  categoryLookup,
   countCategoryCodes,
 } from './histogram.utils';
 
@@ -40,35 +38,6 @@ describe('binOfValue', () => {
 
   it('puts everything in bin 0 of a single-bin histogram', () => {
     expect(binOfValue(0.7, 1)).toBe(0);
-  });
-});
-
-describe('categoryCodeOf', () => {
-  const lookup = categoryLookup(FOOD_GROUPS);
-
-  it('takes the place of the original value in the categories', () => {
-    expect(categoryCodeOf('Baked Products', 1 / 24, lookup)).toBe(1);
-  });
-
-  // The CLI zeroes normalised values below 1e-3: with 7,637 categories, codes 1–7
-  // arrive as 0 and would all be read as the first category.
-  it('trusts the original value over a zeroed normalised value', () => {
-    const names = Array.from({ length: 7637 }, (_, i) => `Food ${i}`);
-
-    expect(categoryCodeOf('Food 5', 0, categoryLookup(names))).toBe(5);
-  });
-
-  // A numeric category column with uneven gaps: 1, 2 and 10 normalise to 0, 0.111 and 1,
-  // which decode as codes 0, 0 and 2.
-  it('trusts the original value over unevenly spaced numeric categories', () => {
-    expect(categoryCodeOf('2', 1 / 9, categoryLookup(['1', '2', '10']))).toBe(1);
-  });
-
-  it('falls back to the normalised value without a known original value', () => {
-    expect(categoryCodeOf(undefined, 6 / 24, lookup)).toBe(6);
-    expect(categoryCodeOf('unknown', 1, lookup)).toBe(24);
-    expect(categoryCodeOf(undefined, undefined, lookup)).toBeUndefined();
-    expect(categoryCodeOf(undefined, NaN, lookup)).toBeUndefined();
   });
 });
 

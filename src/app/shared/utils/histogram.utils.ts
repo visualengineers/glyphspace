@@ -3,7 +3,6 @@
  * Used by both the menubar histogram and wizard histogram components.
  */
 
-import { categoryIndex } from '../helpers/color-helper';
 import { StackedBin, Histogram } from '../types/histogram.types';
 
 /**
@@ -241,34 +240,11 @@ export function categoryBarOf(code: number, categoryCount: number, maxBars = MAX
   return Math.floor(code / categoriesPerBar(categoryCount, maxBars));
 }
 
-/** The code (index) of each category name, to look up an item's original value. */
-export function categoryLookup(categories: readonly string[]): Map<string, number> {
-  return new Map(categories.map((name, code) => [name, code]));
-}
-
 /**
- * The category code of an item's value: the place of its original value in the
- * feature's categories, or, without a known original value, the code its
- * normalised value encodes (`categoryIndex`: code c of K arrives as c / (K − 1)).
- * The original value comes first because the normalised one can't always be
- * decoded: the CLI zeroes normalised values below 1e-3 (codes 1–7 of 7,637 arrive
- * as 0), and numeric categories with uneven gaps (1, 2, 10) aren't spaced c / (K − 1).
- * Undefined without either value.
+ * Items per category code (an item's code comes from `categoryCodeOf`,
+ * `shared/helpers/color-helper.ts`); codes that are undefined or out of range
+ * count for no category.
  */
-export function categoryCodeOf(
-  originalValue: string | undefined,
-  normalisedValue: number | undefined,
-  lookup: ReadonlyMap<string, number>
-): number | undefined {
-  if (originalValue !== undefined) {
-    const code = lookup.get(originalValue);
-    if (code !== undefined) return code;
-  }
-  if (typeof normalisedValue !== 'number' || Number.isNaN(normalisedValue) || lookup.size === 0) return undefined;
-  return categoryIndex(normalisedValue, lookup.size);
-}
-
-/** Items per category code; codes that are undefined or out of range count for no category. */
 export function countCategoryCodes(codes: Iterable<number | undefined>, categoryCount: number): number[] {
   const counts = new Array<number>(categoryCount).fill(0);
   for (const code of codes) {

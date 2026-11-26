@@ -81,7 +81,8 @@ export class GlyphObject {
 
     const scale = renderConfig.colorScale;
     if (this.features == null || !scale) return 0x00cc88;
-    return featureColor(scale, this.features['1'][renderConfig.colorFeature], renderConfig.colorFeature, renderConfig);
+    const feature = renderConfig.colorFeature;
+    return featureColor(scale, this.features['1'][feature], feature, renderConfig, this.values?.[feature]);
   }
 
   /** Length of each glyph axis as a fraction of the glyph radius, in the order of `axes` (as drawn). */

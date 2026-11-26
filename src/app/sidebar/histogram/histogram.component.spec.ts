@@ -182,7 +182,7 @@ describe('HistogramComponent', () => {
 
     it('colours each bar like the glyphs of its category', () => {
       config.featureTypes = { '1': 'categorical' };
-      config.featureCategoryCounts = { '1': 25 };
+      config.featureCategories = { '1': FOOD_GROUPS };
       config.colorRange = 6; // Glasbey, a categorical palette
       config.colorFeature = '1';
       config.updateConfiguration();
