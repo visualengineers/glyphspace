@@ -2,11 +2,19 @@
 @use '../../../../styles/variables' as v;
 @use '../../../../styles/mixins' as m;
 
+// Unlike Steps 2–5, whose navigation bar sits outside the scrolling work area,
+// Step 6 renders its button bar itself, sticky at the bottom of that area. So the
+// step, its content and the review section keep at least their content's height
+// (min-height: auto, not 0): in a window too low for everything the step grows
+// and scrolls, and the bar ends below the last box. With min-height: 0 the
+// content overflowed its box and the bar covered the info box at every scroll
+// position (#109). The column table still takes the height that is left, down to
+// its minimum (`contain: size` below).
 .step6-review-processing {
   display: flex;
   flex-direction: column;
   flex: 1;
-  min-height: 0;
+  min-height: auto;
 
   // Text for screen readers only (e.g. names of icon-only badges).
   .visually-hidden {
@@ -15,6 +23,7 @@
 
   .step-content {
     @include w.step-content-column;
+    min-height: auto;
   }
 
   // Review Section: a column whose column table takes the height left between
@@ -23,7 +32,7 @@
     display: flex;
     flex-direction: column;
     flex: 1 1 auto;
-    min-height: 0;
+    min-height: auto;
 
     // Column tile + one wider card per settings step (Projection, Glyphs & Color).
     // Flex (zero basis + min widths, grow 1:2:2) sizes the three like the former
@@ -193,6 +202,9 @@
       // Fills the step and scrolls under its sticky header.
       @include w.scroll-y;
       @include w.fill-step-height;
+      // Its rows don't count towards the step's height (only its min-height
+      // does), so the table scrolls inside instead of stretching the step.
+      contain: size;
 
       table {
         @include w.table;
