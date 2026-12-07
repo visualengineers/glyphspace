@@ -1,60 +1,61 @@
 import { GlyphObject } from '../../glyph/glyph-object';
+import { categoryCodeOf, categoryLookup } from '../helpers/color-helper';
 import { ItemFilter } from './item-filter';
 
-export interface CategoryRange {
-  min: number;
-  max: number;
-}
-
+/**
+ * Accepts the items of the chosen categories of a feature, the clicked bars of
+ * its categorical histogram. An item's category is its original value's place
+ * in the feature's categories (`categoryCodeOf`), so a click keeps exactly the
+ * items of that category, the ones its bar counts.
+ */
 export class CategoryFilter extends ItemFilter {
   private _featureName: string;
-  private _ranges: CategoryRange[] = [];
+  private codes = new Set<number>();
+  private lookup = new Map<string, number>();
 
-  constructor();
-  constructor(featureName?: string);
-  constructor(featureName?: string, ranges?: CategoryRange[]) {
+  constructor(featureName = '') {
     super();
-    this._featureName = featureName ?? '';
-    if (ranges) {
-      this.setRanges(ranges);
-    }
+    this._featureName = featureName;
   }
 
-  /* -----------------------------
-   * Core filter lifecycle
-   * ----------------------------- */
-
   public override clear(): void {
-    this._ranges = [];
+    this.codes.clear();
   }
 
   public override empty(): boolean {
-    return this._ranges.length === 0;
+    return this.codes.size === 0;
   }
 
   public override info(): string {
-    const ranges = this._ranges.map(r => `[${r.min}, ${r.max}]`).join(', ');
-
-    return `CategoryFilter for ${this._featureName} with ranges ${ranges} | FilterMode: ${this.filterMode}`;
+    return `CategoryFilter for ${this._featureName} with categories ${[...this.codes].join(', ')} of ${this.lookup.size} | FilterMode: ${this.filterMode}`;
   }
 
   public override inFilter(item: GlyphObject): boolean {
     if (this.empty()) return false;
-
-    const contextKey = String(item.currentContext);
-    const featureContext = item.features[contextKey];
-    const value = featureContext?.[this._featureName];
-
-    if (value === undefined) {
-      return false;
-    }
-
-    return this._ranges.some(r => value >= r.min && value <= r.max);
+    const code = categoryCodeOf(
+      item.values?.[this._featureName],
+      item.features?.[item.currentContext]?.[this._featureName],
+      this.lookup
+    );
+    return code !== undefined && this.codes.has(code);
   }
 
-  /* -----------------------------
-   * Feature name
-   * ----------------------------- */
+  /** Accept the items of the given category codes, indexes into the feature's categories. */
+  public setCategories(codes: Iterable<number>, categories: readonly string[]): void {
+    if (categories.length === 0) throw new RangeError('categories must not be empty');
+    const selected = new Set(codes);
+    for (const code of selected) {
+      if (!Number.isInteger(code) || code < 0 || code >= categories.length) {
+        throw new RangeError('category codes must be indexes into the categories');
+      }
+    }
+    this.codes = selected;
+    this.lookup = categoryLookup(categories);
+  }
+
+  public get selectedCodes(): ReadonlySet<number> {
+    return this.codes;
+  }
 
   public get featureName(): string {
     return this._featureName;
@@ -62,44 +63,5 @@ export class CategoryFilter extends ItemFilter {
 
   public set featureName(name: string) {
     this._featureName = name;
-  }
-
-  /* -----------------------------
-   * Range management
-   * ----------------------------- */
-
-  public get ranges(): readonly CategoryRange[] {
-    return this._ranges;
-  }
-
-  public addRange(min: number, max: number): void {
-    this.validateRange(min, max);
-    this._ranges.push({ min, max });
-  }
-
-  public removeRange(index: number): void {
-    if (index < 0 || index >= this._ranges.length) return;
-    this._ranges.splice(index, 1);
-  }
-
-  public setRanges(ranges: CategoryRange[]): void {
-    ranges.forEach(r => this.validateRange(r.min, r.max));
-    this._ranges = [...ranges];
-  }
-
-  /* -----------------------------
-   * Validation
-   * ----------------------------- */
-
-  private validateRange(min: number, max: number): void {
-    if (min === undefined || max === undefined) {
-      throw new RangeError('range values must be defined');
-    }
-
-    // CategoryFilter can work with both normalized [0,1] and raw integer values
-    // so we only check that min <= max
-    if (min > max) {
-      throw new RangeError('min must be <= max');
-    }
   }
 }

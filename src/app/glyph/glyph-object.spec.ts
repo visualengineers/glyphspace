@@ -5,7 +5,8 @@ import { GlyphSizeInfo } from './glyph-size-info';
 import { GlyphRenderConfig } from './glyph-render-config';
 import { GlyphType } from '../shared/enum/glyph-type';
 import { ZoomLevel } from '../shared/enum/zoom-level';
-import { getColorScaleById } from '../shared/interfaces/color-scale';
+import { getCategoricalColors, getColorScaleById } from '../shared/interfaces/color-scale';
+import { categoryLookup } from '../shared/helpers/color-helper';
 
 function createGlyph(values: Record<string, number>): GlyphObject {
   const glyph = new GlyphObject('g1');
@@ -19,7 +20,7 @@ function renderConfig(activeFeatures: string[], glyphType = GlyphType.Star): Gly
     colorFeature: '1',
     featureTypes: {},
     featureMaxValues: {},
-    featureCategoryCounts: {},
+    featureCategoryLookups: {},
     colorScale: getColorScaleById(2),
     glyphType,
     scaleLinear: false,
@@ -89,6 +90,28 @@ describe('GlyphObject', () => {
     const fill = mesh.children.find(child => child instanceof THREE.Mesh) as THREE.Mesh;
 
     expect((fill.material as THREE.MeshBasicMaterial).color.getHex()).toBe(glyph.passivecolor);
+  });
+
+  // Categories 1, 2 and 10 normalise to 0, 0.111 and 1; decoded from that, an item
+  // of category 2 would get the color of category 1. Its original value gives the
+  // category, as in the histogram (PR #105).
+  it('takes the color of the category of its original value', () => {
+    const scale = getColorScaleById(6);
+    const glyph = createGlyph({ '1': 1 / 9, '2': 0.5, '3': 1 });
+    glyph.values = { '1': '2' };
+    const sizeInfo = new GlyphSizeInfo();
+    sizeInfo.currentZoomLevel = ZoomLevel.high;
+    const config = {
+      ...renderConfig(['1', '2', '3']),
+      colorScale: scale,
+      featureCategoryLookups: { '1': categoryLookup(['1', '2', '10']) },
+    };
+
+    const mesh = glyph.render(sizeInfo, 't', 'pca', 0, false, config) as THREE.Group;
+    const fill = mesh.children.find(child => child instanceof THREE.Mesh) as THREE.Mesh;
+
+    const expected = new THREE.Color(getCategoricalColors(scale)[1]).getHex();
+    expect((fill.material as THREE.MeshBasicMaterial).color.getHex()).toBe(expected);
   });
 
   it('keeps the data color of a hovered full-detail glyph (its background shows the highlight)', () => {

@@ -71,7 +71,7 @@ An object `{ "features": { featureId: FeatureStats } }` with statistics per feat
 | Field | Type | Required | Meaning |
 |---|---|---|---|
 | `histogram` | `{ bin: number }` | yes | Bins `"0"`, `"1"`, …. The CLI writes 20 bins of density for every feature. The wizard writes 20 bins for numeric features and one bin per category, with the share of items, for categorical, boolean and text features; rows with a missing value are not counted. |
-| `categories` | `string[]` | no | Wizard: category label per code, so `categories[code]` names the value encoded as `code`. CLI: the sorted distinct values of a low-cardinality column. Empty or absent for numeric and one-hot features; the dashboard treats a missing list as empty. Its length is the feature's number of categories, by which the categorical colour palettes colour the feature (`ConfigService.featureCategoryCounts`, `featureColor`). |
+| `categories` | `string[]` | no | Wizard: category label per code, so `categories[code]` names the value encoded as `code`. CLI: the sorted distinct values of a low-cardinality column. Empty or absent for numeric and one-hot features; the dashboard treats a missing list as empty. Its length is the feature's number of categories, and an item's category is the place of its original value (`values`) in this list, by which the categorical colour palettes colour it (`categoryCodeOf`, `featureColor`). |
 | `min`, `max`, `median`, `variance`, `deviation` | `number` | yes | Statistics of the encoded feature: the CLI computes them on the normalised values, the wizard on the scaled values before the [0, 1] mapping. Variance and deviation are population values. |
 | `originalMin`, `originalMax` | `number` | no | Range in the original units, for readable labels (wizard only). Dates are in seconds since the epoch. |
 | `type` | `string` | no | Same as `schema.types` (wizard only). `FeatureStats` declares it required, but bundled CLI files don't contain it and the dashboard doesn't depend on it. |
@@ -114,7 +114,7 @@ type DatasetCollection = {
 
 The `time` of an item is the day the data was produced: `ddmmyyyy` for bundled CLI datasets (`tools/dataset_common.py`), `yyyymmdd` (UTC) for wizard datasets (`PreprocessingService`).
 
-`memory://` entries are `memory://<name>/<time>/schema`, `…/meta`, `…/features` and, for positions, `…/<projection>`. They name content that is already in `DatasetCacheService` (or in IndexedDB) and tell the menubar which projections exist; in practice they are never fetched, because the cache always holds these datasets. Only `wasm` and `indexeddb` datasets can be deleted from the app (`DataLoaderService.deleteDataset`).
+`memory://` entries are `memory://<name>/<time>/schema`, `…/meta`, `…/features` and, for positions, `…/<projection>`. They name content that is in `DatasetCacheService` or in IndexedDB and tell the menubar which projections exist; they are never fetched: `wasm` datasets are always in the cache, and `indexeddb` datasets are read from IndexedDB when first opened. Only `wasm` and `indexeddb` datasets can be deleted from the app (`DataLoaderService.deleteDataset`).
 
 ## Stored datasets (IndexedDB)
 
@@ -138,6 +138,8 @@ interface StoredDataset {
 ```
 
 A background projection that finishes after the dataset reached the dashboard is added to the loaded dataset and the record is saved again.
+
+At startup the app lists the stored datasets (name, time and projections, read with a cursor, one record at a time) and reads a dataset's record when it is first opened. A save that fails, for example because the storage is full, is reported to the user; the dataset then lasts only for the session. A failed deletion keeps the dataset.
 
 ## Compatibility
 

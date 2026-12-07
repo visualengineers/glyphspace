@@ -15,38 +15,6 @@ export interface StackedBinConfig {
 }
 
 /**
- * Determine the effective rendering type based on declared type and data characteristics.
- * If categorical type has too many bins, fall back to numeric histogram.
- *
- * @param declaredType - The declared data type ('categorical', 'numeric', etc.)
- * @param nonZeroBinCount - Number of bins with non-zero values
- * @param maxCategoricalBins - Maximum bins before falling back to numeric (default: 40)
- * @returns 'categorical' or 'numeric'
- */
-export function getEffectiveHistogramType(
-  declaredType: string | undefined,
-  nonZeroBinCount: number,
-  maxCategoricalBins = 40
-): 'categorical' | 'numeric' {
-  // If declared as categorical/text but has too many non-zero bins, render as numeric histogram
-  if ((declaredType === 'categorical' || declaredType === 'text') && nonZeroBinCount > maxCategoricalBins) {
-    return 'numeric';
-  }
-
-  // If no type specified, infer from non-zero bin count
-  if (!declaredType || declaredType === 'unknown') {
-    return nonZeroBinCount <= 10 ? 'categorical' : 'numeric';
-  }
-
-  // Categorical types
-  if (declaredType === 'categorical' || declaredType === 'boolean' || declaredType === 'text') {
-    return 'categorical';
-  }
-
-  return 'numeric';
-}
-
-/**
  * Prepare stacked bins from histogram data (object format: {binIndex: count}).
  * Calculates x0/x1 positions for each bin based on proportional widths.
  *
@@ -221,21 +189,88 @@ export function formatBinTooltip(
 }
 
 /**
- * Category label per histogram bin. Wizard datasets have one bin per category
- * (bin n = category code n, empty bins included); older CLI output uses fixed
- * bins that several categories may share, so there the non-empty bins are
- * labelled in order.
+ * The bin (0 … binCount − 1) that counts a [0, 1]-normalised feature value, as
+ * numpy's `histogram` assigns it: bin n holds the values in [n/N, (n+1)/N), and
+ * the last bin also holds 1. The dataset meta's histograms are built that way
+ * (the CLI and the wizard split the feature's range into N equal bins), so this
+ * is the bar an item is counted in. Values outside [0, 1] go to the end bins.
  */
-export function categoryLabelsByBin(histogram: Histogram, categories: string[] | undefined): Map<number, string> {
-  if (!categories?.length) {
-    return new Map();
+export function binOfValue(value: number, binCount: number): number {
+  if (binCount <= 1) return 0;
+  const width = 1 / binCount;
+  let bin = Math.min(binCount - 1, Math.max(0, Math.floor(value * binCount)));
+  // Compare with the edges as numpy computes them (n × width), not with value × N,
+  // so values on an edge land in the same bin as in the histogram.
+  if (bin > 0 && value < bin * width) bin--;
+  else if (bin < binCount - 1 && value >= (bin + 1) * width) bin++;
+  return bin;
+}
+
+/** Label of a bar from the names of the categories it holds: all of them, or the first and last of many. */
+export function binCategoryLabel(names: readonly string[]): string {
+  if (names.length <= 3) return names.join(', ');
+  return `${names[0]} … ${names[names.length - 1]} (${names.length.toLocaleString('en-US')} categories)`;
+}
+
+/**
+ * At most this many bars in a categorical histogram. The sidebar's histograms are
+ * about 280 px wide, and a bar is at least 6 px wide plus a 1 px gap, so 40 bars
+ * still fit side by side and can be hovered and clicked one by one.
+ */
+export const MAX_CATEGORY_BARS = 40;
+
+/** A bar of a categorical histogram: the items of the consecutive category codes `first` … `last`. */
+export interface CategoryBar {
+  /** The bar's index, from 0. */
+  bin: number;
+  first: number;
+  last: number;
+  /** Number of items in these categories. */
+  value: number;
+  label: string;
+}
+
+/** How many consecutive categories share a bar: 1 up to `maxBars` categories, more above. */
+export function categoriesPerBar(categoryCount: number, maxBars = MAX_CATEGORY_BARS): number {
+  return categoryCount <= maxBars ? 1 : Math.ceil(categoryCount / maxBars);
+}
+
+/** The bar of a category code (see `categoryBars`). */
+export function categoryBarOf(code: number, categoryCount: number, maxBars = MAX_CATEGORY_BARS): number {
+  return Math.floor(code / categoriesPerBar(categoryCount, maxBars));
+}
+
+/**
+ * Items per category code (an item's code comes from `categoryCodeOf`,
+ * `shared/helpers/color-helper.ts`); codes that are undefined or out of range
+ * count for no category.
+ */
+export function countCategoryCodes(codes: Iterable<number | undefined>, categoryCount: number): number[] {
+  const counts = new Array<number>(categoryCount).fill(0);
+  for (const code of codes) {
+    if (code !== undefined && Number.isInteger(code) && code >= 0 && code < categoryCount) counts[code]++;
   }
-  const bins = Object.keys(histogram).map(Number);
-  if (bins.length === categories.length) {
-    return new Map(bins.map(bin => [bin, categories[bin]]));
+  return counts;
+}
+
+/**
+ * The bars of a categorical histogram, from the items' counts per category: one bar
+ * per category, so a bar and its filter hold exactly one category. A feature with
+ * more than `maxBars` categories gets bars of consecutive categories instead, each
+ * labelled with the categories it holds.
+ */
+export function categoryBars(
+  counts: readonly number[],
+  categories: readonly string[],
+  maxBars = MAX_CATEGORY_BARS
+): CategoryBar[] {
+  const size = categoriesPerBar(categories.length, maxBars);
+  const bars: CategoryBar[] = [];
+  for (let first = 0; first < categories.length; first += size) {
+    const last = Math.min(categories.length, first + size) - 1;
+    let value = 0;
+    for (let code = first; code <= last; code++) value += counts[code] ?? 0;
+    bars.push({ bin: bars.length, first, last, value, label: binCategoryLabel(categories.slice(first, last + 1)) });
   }
-  const nonEmpty = Object.entries(histogram)
-    .filter(([, value]) => value !== 0)
-    .map(([key]) => Number(key));
-  return new Map(nonEmpty.filter((_, i) => i < categories.length).map((bin, i) => [bin, categories[i]]));
+  return bars;
 }

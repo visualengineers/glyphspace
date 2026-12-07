@@ -12,7 +12,7 @@ function config(image$: Subject<ThumbnailImage | null>, onReRender = vi.fn()): G
     colorFeature: '1',
     featureTypes: {},
     featureMaxValues: {},
-    featureCategoryCounts: {},
+    featureCategoryLookups: {},
     colorScale: undefined,
     glyphType: GlyphType.Thumb,
     scaleLinear: false,

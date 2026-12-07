@@ -9,10 +9,10 @@ import { defaultColorScaleId } from '../shared/interfaces/color-scale';
 export class SchemaConfigSyncService {
   constructor(private config: ConfigService) {}
 
-  /** Apply a dataset's schema, and the category counts from its meta, to the configuration. */
+  /** Apply a dataset's schema, and the categories from its meta, to the configuration. */
   applySchemaToConfig(schema: GlyphSchema, meta?: GlyphMeta): void {
     this.config.colorFeature = schema.color;
-    this.config.featureCategoryCounts = categoryCounts(meta);
+    this.config.featureCategories = featureCategories(meta);
     this.config.replaceActiveFeatures(schema.glyph);
     this.config.featureLabels = schema.label;
     this.config.metadataLabels = schema.metadata ?? {};
@@ -48,27 +48,13 @@ export class SchemaConfigSyncService {
 
     this.config.featureMaxValues = maxValues;
   }
-
-  extractFeatureMaxValuesFromMeta(meta: GlyphMeta): void {
-    if (!meta || !meta.features) return;
-
-    const maxValues: Record<string, number> = {};
-
-    Object.entries(meta.features).forEach(([featureId, stats]) => {
-      if (stats.max !== undefined) {
-        maxValues[featureId] = stats.max;
-      }
-    });
-
-    this.config.featureMaxValues = maxValues;
-  }
 }
 
-/** Number of categories of each feature that has categories (label-encoded or boolean). */
-function categoryCounts(meta: GlyphMeta | undefined): Record<string, number> {
-  const counts: Record<string, number> = {};
+/** The categories of each feature that has categories (label-encoded or boolean), in code order. */
+function featureCategories(meta: GlyphMeta | undefined): Record<string, readonly string[]> {
+  const categories: Record<string, readonly string[]> = {};
   Object.entries(meta?.features ?? {}).forEach(([featureId, stats]) => {
-    if (stats.categories?.length) counts[featureId] = stats.categories.length;
+    if (stats.categories?.length) categories[featureId] = stats.categories;
   });
-  return counts;
+  return categories;
 }

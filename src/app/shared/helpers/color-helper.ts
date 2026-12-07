@@ -23,8 +23,8 @@ export function normalizeFeatureValue(
 export interface FeatureColorInfo {
   featureTypes: Record<string, string>;
   featureMaxValues: Record<string, number>;
-  /** Number of categories of each feature that has categories (label-encoded codes). */
-  featureCategoryCounts: Record<string, number>;
+  /** The code of each category name, for every feature that has categories (`categoryLookup`). */
+  featureCategoryLookups: Record<string, ReadonlyMap<string, number>>;
 }
 
 /**
@@ -37,16 +37,53 @@ export function categoryIndex(value: number, categoryCount: number): number {
   return Math.round(clamped * (categoryCount - 1));
 }
 
+/** The code (index) of each category name, to look up an item's original value. */
+export function categoryLookup(categories: readonly string[]): Map<string, number> {
+  return new Map(categories.map((name, code) => [name, code]));
+}
+
+/**
+ * The category code of an item's value: the place of its original value in the
+ * feature's categories, or, without a known original value, the code its
+ * normalised value encodes (`categoryIndex`: code c of K arrives as c / (K − 1)).
+ * The original value comes first because the normalised one can't always be
+ * decoded: the CLI zeroes normalised values below 1e-3 (codes 1–7 of 7,637 arrive
+ * as 0), and numeric categories with uneven gaps (1, 2, 10) aren't spaced c / (K − 1).
+ * Undefined without either value.
+ *
+ * This is the one rule for an item's category: the glyph colors, the histogram
+ * bars and the category filter all use it, so they always agree.
+ */
+export function categoryCodeOf(
+  originalValue: string | undefined,
+  normalisedValue: number | undefined,
+  lookup: ReadonlyMap<string, number>
+): number | undefined {
+  if (originalValue !== undefined) {
+    const code = lookup.get(originalValue);
+    if (code !== undefined) return code;
+  }
+  if (typeof normalisedValue !== 'number' || Number.isNaN(normalisedValue) || lookup.size === 0) return undefined;
+  return categoryIndex(normalisedValue, lookup.size);
+}
+
 /**
  * Color of a glyph's value of the color feature. Under a categorical palette
  * a feature with categories takes the palette colors in category order, so a
- * few categories get the first (most distinct) colors. Every other value is
- * normalized to [0,1] and mapped through the scale.
+ * few categories get the first (most distinct) colors; the category is that of
+ * the item's original value (`categoryCodeOf`), as in the histogram. Every other
+ * value is normalized to [0,1] and mapped through the scale.
  */
-export function featureColor(scale: ColorScale, value: number, featureId: string, info: FeatureColorInfo): string {
-  const categoryCount = info.featureCategoryCounts[featureId] ?? 0;
-  if (scale.type === 'categorical' && categoryCount > 0) {
-    return paletteColor(scale, categoryIndex(value, categoryCount));
+export function featureColor(
+  scale: ColorScale,
+  value: number,
+  featureId: string,
+  info: FeatureColorInfo,
+  originalValue?: string
+): string {
+  const lookup = info.featureCategoryLookups[featureId];
+  if (scale.type === 'categorical' && lookup?.size) {
+    return paletteColor(scale, categoryCodeOf(originalValue, value, lookup) ?? 0);
   }
   return scale.scale(normalizeFeatureValue(value, featureId, info.featureTypes, info.featureMaxValues));
 }
